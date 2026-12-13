@@ -63,6 +63,7 @@ typedef struct {
     size_t msg_bytes;
     uint64_t tick_us;
     int quiet;
+    int lock_mem;
 } opts_t;
 
 static void usage(FILE *f)
@@ -78,6 +79,8 @@ static void usage(FILE *f)
             "  -p PRIO   run measuring thread SCHED_FIFO at PRIO (default: unchanged)\n"
             "  -c CPU    pin measuring thread to CPU (QNX runmask)\n"
             "  -l N      start N low-priority CPU/memory hog threads during the run\n"
+            "  -m        lock memory with mlockall() so the run never page-faults\n"
+            "            (recommended on the target; needs root or a large RLIMIT_MEMLOCK)\n"
             "  -s BYTES  IPC payload size (default 64)\n"
             "  -b NS     histogram bucket width in ns (default 1000)\n"
             "  -r US     histogram range in us; slower samples go to overflow (default 20000)\n"
@@ -123,7 +126,7 @@ static int parse_opts(int argc, char **argv, opts_t *o)
 
     int c;
     uint64_t u;
-    while ((c = getopt(argc, argv, "t:n:w:i:p:c:l:s:b:r:k:L:o:qh")) != -1) {
+    while ((c = getopt(argc, argv, "t:n:w:i:p:c:l:ms:b:r:k:L:o:qh")) != -1) {
         switch (c) {
         case 't': o->tests = optarg; break;
         case 'n': if (parse_u64(optarg, &o->samples) || !o->samples) goto bad; break;
@@ -139,6 +142,7 @@ static int parse_opts(int argc, char **argv, opts_t *o)
         case 'L': o->label = optarg; break;
         case 'o': o->out = optarg; break;
         case 'q': o->quiet = 1; break;
+        case 'm': o->lock_mem = 1; break;
         case 'h': usage(stdout); exit(0);
         default: usage(stderr); return -1;
         }
@@ -243,10 +247,17 @@ int main(int argc, char **argv)
     if (o.tick_us && (rc = rtp_set_tick_ns(o.tick_us * 1000)))
         fprintf(stderr, "rtprobe: warning: ClockPeriod(%" PRIu64 "us): %s\n", o.tick_us,
                 strerror(rc));
-    int mem_locked = (rtp_lock_memory() == 0);
+    /* load threads first, so their buffers exist before memory is locked */
     if ((rc = rtp_load_start(o.load))) {
         fprintf(stderr, "rtprobe: cannot start load threads: %s\n", strerror(rc));
         return 1;
+    }
+    int mem_locked = 0;
+    if (o.lock_mem) {
+        if ((rc = rtp_lock_memory()))
+            fprintf(stderr, "rtprobe: warning: mlockall: %s (run as root?)\n", strerror(rc));
+        else
+            mem_locked = 1;
     }
     int prio_ok = 0, pinned = 0;
     if (o.prio) {

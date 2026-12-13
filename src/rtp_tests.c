@@ -27,6 +27,20 @@
 volatile sig_atomic_t rtp_stop = 0;
 
 #define RTP_MAX_MSG 65536
+#define RTP_STACK (128u * 1024) /* small fixed stacks: cheap to lock with mlockall */
+
+/* Create a helper thread with a small explicit stack. Default stacks are
+ * often 8 MB; under mlockall(MCL_FUTURE) each must be locked, which fails
+ * with EAGAIN against a modest RLIMIT_MEMLOCK. */
+static int spawn(pthread_t *tid, void *(*fn)(void *), void *arg)
+{
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, RTP_STACK);
+    int rc = pthread_create(tid, &attr, fn, arg);
+    pthread_attr_destroy(&attr);
+    return rc;
+}
 
 /* Sleep until the next pacing slot, if pacing is enabled. */
 static void pace(uint64_t period_ns, uint64_t *next)
@@ -123,7 +137,7 @@ int rtp_run_pipe(const rtp_cfg_t *cfg, rtp_hist_t *h)
 
     pipe_srv_t srv = {to_srv[0], to_cli[1], cfg->msg_bytes};
     pthread_t tid;
-    int rc = pthread_create(&tid, NULL, pipe_server, &srv);
+    int rc = spawn(&tid, pipe_server, &srv);
     if (rc)
         return rc;
 
@@ -206,7 +220,7 @@ int rtp_run_msg(const rtp_cfg_t *cfg, rtp_hist_t *h)
         return errno;
     msg_srv_t srv = {chid, bytes};
     pthread_t tid;
-    int rc = pthread_create(&tid, NULL, msg_server, &srv);
+    int rc = spawn(&tid, msg_server, &srv);
     if (rc) {
         ChannelDestroy(chid);
         return rc;
@@ -296,7 +310,7 @@ int rtp_run_pulse(const rtp_cfg_t *cfg, rtp_hist_t *h)
         return e;
     }
     pthread_t tid;
-    int rc = pthread_create(&tid, NULL, pulse_server, &srv);
+    int rc = spawn(&tid, pulse_server, &srv);
     if (rc) {
         ChannelDestroy(srv.chid);
         sem_destroy(&srv.ack);
@@ -359,11 +373,13 @@ int rtp_run_pulse(const rtp_cfg_t *cfg, rtp_hist_t *h)
 static pthread_t g_load[RTP_MAX_LOAD];
 static int g_nload;
 static atomic_int g_load_run;
+static atomic_int g_load_ready; /* threads that finished allocating */
 
 static void *load_thread(void *arg)
 {
     (void)arg;
     volatile unsigned char *mem = malloc(RTP_LOAD_BYTES);
+    atomic_fetch_add(&g_load_ready, 1);
     if (!mem)
         return NULL;
     unsigned x = 1;
@@ -384,9 +400,11 @@ int rtp_load_start(int n)
     if (n > RTP_MAX_LOAD)
         n = RTP_MAX_LOAD;
     atomic_store(&g_load_run, 1);
+    atomic_store(&g_load_ready, 0);
 
     pthread_attr_t attr;
     pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, RTP_STACK);
     struct sched_param sp;
     memset(&sp, 0, sizeof sp);
     sp.sched_priority = sched_get_priority_min(SCHED_OTHER);
@@ -397,7 +415,7 @@ int rtp_load_start(int n)
     for (g_nload = 0; g_nload < n; g_nload++) {
         int rc = pthread_create(&g_load[g_nload], explicit_ok ? &attr : NULL, load_thread, NULL);
         if (rc && explicit_ok) /* fall back to defaults if refused */
-            rc = pthread_create(&g_load[g_nload], NULL, load_thread, NULL);
+            rc = spawn(&g_load[g_nload], load_thread, NULL);
         if (rc) {
             pthread_attr_destroy(&attr);
             rtp_load_stop();
@@ -405,6 +423,9 @@ int rtp_load_start(int n)
         }
     }
     pthread_attr_destroy(&attr);
+    /* wait until every hog has its buffer, so a later mlockall sees them */
+    while (atomic_load(&g_load_ready) < g_nload)
+        sched_yield();
     return 0;
 }
 

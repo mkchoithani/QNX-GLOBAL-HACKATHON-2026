@@ -69,6 +69,13 @@ class Probe(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(data["setup"]["load_threads"], 2)
 
+    def test_memory_lock_does_not_break_threads(self):
+        # Regression: with mlockall(MCL_FUTURE) and a small RLIMIT_MEMLOCK
+        # (8 MB in many containers), default 8 MB thread stacks failed with EAGAIN.
+        r, data = self.probe("-t", "pipe", "-n", "200", "-l", "2", "-m")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(data["runs"][0]["stats"]["samples"], 200)
+
     @unittest.skipIf(IS_QNX, "native IPC exists on QNX")
     def test_qnx_only_tests_are_reported_off_qnx(self):
         r, data = self.probe("-t", "msg", "-n", "10")

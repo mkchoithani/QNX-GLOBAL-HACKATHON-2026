@@ -2,8 +2,8 @@
 # Copy rtprobe to a QNX 8.0 target (QEMU VM or Raspberry Pi 5), run it, and
 # fetch the JSON results back to the host.
 #
-#   scripts/run-on-target.sh root@192.168.122.10 idle   -t all -n 100000 -p 50
-#   scripts/run-on-target.sh root@192.168.122.10 loaded -t all -n 100000 -p 50 -l 4
+#   scripts/run-on-target.sh root@192.168.122.10 idle   -t all -n 100000 -p 50 -m
+#   scripts/run-on-target.sh root@192.168.122.10 loaded -t all -n 100000 -p 50 -m -l 4
 #
 # Arguments: TARGET  LABEL  [rtprobe options...]
 # Env:       QNX_ARCH (aarch64le | x86_64, default aarch64le)

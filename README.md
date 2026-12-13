@@ -40,8 +40,9 @@ board, with your config.
   `SYSPAGE_ENTRY(qtime)->cycles_per_sec`. That's a free-running counter with
   nanosecond resolution and no syscall. Elsewhere it falls back to `CLOCK_MONOTONIC`.
 - **No allocation in the hot path.** The histogram is allocated and touched before
-  measuring begins, and memory is locked with `mlockall`. So recording a sample
-  never allocates, page-faults or takes a lock.
+  measuring begins, so recording a sample never allocates or takes a lock. With
+  `-m`, memory is also locked with `mlockall`, so the run can't page-fault.
+  Helper threads use small fixed stacks, which keeps locking cheap.
 - **Full distribution, not just averages.** It records a histogram with fixed-width
   buckets (1 µs by default) and reports exact min/max, mean and stddev, plus
   p50/p90/p99/p99.9/p99.99. Samples beyond the range land in an overflow bucket
@@ -95,8 +96,8 @@ wakeup latency of hundreds of microseconds and a long tail.
 4. Run it and fetch the results:
 
    ```bash
-   scripts/run-on-target.sh root@<target-ip> idle   -n 100000 -p 50 -c 1
-   scripts/run-on-target.sh root@<target-ip> loaded -n 100000 -p 50 -c 1 -l 4
+   scripts/run-on-target.sh root@<target-ip> idle   -n 100000 -p 50 -c 1 -m
+   scripts/run-on-target.sh root@<target-ip> loaded -n 100000 -p 50 -c 1 -m -l 4
    python3 tools/rtprobe_report.py results/*.json -o report.html
    ```
 
@@ -110,6 +111,8 @@ wakeup latency of hundreds of microseconds and a long tail.
 -p PRIO   run measuring thread SCHED_FIFO at PRIO (default: unchanged)
 -c CPU    pin measuring thread to CPU (QNX runmask)
 -l N      start N low-priority CPU/memory hog threads during the run
+-m        lock memory with mlockall() (recommended on the target; needs root
+          or a large RLIMIT_MEMLOCK)
 -s BYTES  IPC payload size (default 64)
 -b NS     histogram bucket width in ns (default 1000)
 -r US     histogram range in us; slower samples go to overflow (default 20000)
