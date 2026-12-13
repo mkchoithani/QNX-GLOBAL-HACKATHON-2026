@@ -5,17 +5,19 @@
 QNX promises not just *that* your code runs but *when*. `rtprobe` measures that
 promise on your own target and turns it into numbers you can put in a pull request:
 
+Real output from QNX 8.0 (x86_64 under QEMU, with 4 CPU-hog threads running):
+
 ```
-rtprobe 0.1.0 on QNX 8.0.0 (aarch64le), 4 CPUs, clock ClockCycles, prio FIFO, load 4
-  timer  n=100000   min=  ...   p50=  ...   p99=  ...   p99.9=  ...   max=  ... us
-  msg    n=100000   ...
-  pulse  n=100000   ...
-  pipe   n=100000   ...
+rtprobe 0.1.0 on QNX 8.0.0 (x86pc), 4 CPUs, clock ClockCycles, prio FIFO, load 4
+  timer  n=20000    min=    8.36  p50=  482.00  p99= 2720.00  p99.9= 3370.00  max=  4530.71 us
+  msg    n=20000    min=   13.44  p50=   21.00  p99=   29.00  p99.9=   49.00  max=    89.12 us
+  pulse  n=20000    min=    8.79  p50=   14.00  p99=   20.00  p99.9=   42.00  max=   107.76 us
+  pipe   n=20000    min=  155.15  p50=  363.00  p99=  496.00  p99.9=  549.00  max=   719.12 us
 ```
 
 ```
 $ python3 tools/rtprobe_report.py results/*.json -o report.html --budget msg:p999=20
-FAIL rpi5-loaded: msg:p999 = 27.00 us > 20 us        # exit status 1 -> CI fails
+FAIL qnx-loaded: msg:p999 = 49.00 us > 20 us        # exit status 1 -> CI fails
 ```
 
 Hackathon category: **4. Developer Tooling & Host Tools** (target-side probe + host-side tool).
@@ -80,6 +82,49 @@ container) and macOS (arm64) with a 1 ms periodic timer and a 100 µs p99.9 budg
 
 The median barely moves under load, but the tail grows 60×. That tail is what
 a hard real-time OS has to remove, and it's what rtprobe measures on QNX.
+
+## Results on QNX 8.0
+
+Measured with the real SDP 8.0 toolchain (`qcc`) on a QNX 8.0 x86_64 image built
+with `mkqnximage` and booted under QEMU, 20,000 samples per test, measuring thread
+`SCHED_FIFO` 50 with memory locked. Full data: [docs/results/](docs/results/), and
+the side-by-side report with Linux is [docs/results/report.html](docs/results/report.html).
+
+| test (µs)                 | idle p50 | idle p99.9 | 4 hogs p50 | 4 hogs p99.9 | 4 hogs max |
+|---------------------------|---------:|-----------:|-----------:|-------------:|-----------:|
+| `msg` round trip          | 22 | 74 | 21 | **49** | 89 |
+| `pulse` delivery          | 17 | 57 | 14 | **42** | 108 |
+| `pipe` round trip         | 152 | 358 | 363 | 549 | 719 |
+| `timer` (1 ms tick)       | 1,089 | 1,360 | 482 | 3,370 | 4,531 |
+
+What it shows:
+- **Native QNX IPC stays bounded under load.** With 4 CPU hogs at low priority,
+  `msg` and `pulse` tails didn't grow. Their spread got tighter (`msg` stddev
+  went from 8.5 µs to 2.1 µs), because the `SCHED_FIFO` client and the
+  priority-inheriting server preempt the hogs.
+- **Native messaging beats POSIX pipes by about 7×** at the median (22 µs vs
+  152 µs idle), and the gap widens under load.
+- **Timer latency is dominated by the 1 ms kernel tick.** A 1 ms period on a
+  1 ms tick wakes about one tick late (idle p50 ≈ 1.09 ms). That's
+  configuration, not jitter, and rtprobe records `tick_ns` so you can see it.
+  Use `-k` to shorten the tick, or pick a period that isn't a tick multiple.
+
+**Caveat:** these runs are under QEMU *software emulation* (TCG, no KVM), so
+absolute numbers are slower and noisier than real hardware. The relative
+behaviour (IPC staying bounded under load, msg vs pipe) is the meaningful part.
+Running the same binary on a Raspberry Pi 5 is the next step; see below.
+
+### Reproduce in QEMU (no KVM or bridged networking needed)
+
+```bash
+source ~/qnx800/qnxsdp-env.sh
+make qnx QNX_ARCH=x86_64
+scripts/qnx-qemu-autorun.sh      # builds the image, boots it, runs rtprobe, saves results/
+```
+
+The script bakes `rtprobe` into the image with `mkqnximage` snippets, runs it from
+`post_start`, and reads the JSON back from the serial console. So it works even in
+containers with no `/dev/kvm` and no `/dev/net/tun`.
 
 ## Building for QNX 8.0
 
@@ -184,15 +229,18 @@ src/rtp_hist.c        fixed-memory histogram + quantiles
 src/rtp_platform.c    QNX kernel APIs with POSIX fallbacks
 tools/rtprobe_report.py  host report + budget gate
 scripts/run-on-target.sh deploy, run, fetch over SSH
+scripts/qnx-qemu-autorun.sh build a QNX QEMU image, run rtprobe in it, fetch results
+docs/results/         QNX 8.0 results + comparison report
 tests/                C + Python tests; qnx_stub/ headers for `make qnx-check`
 ```
 
 ## Status and limitations
 
-- Built and tested with the POSIX fallbacks on macOS (arm64) and Ubuntu 24.04 (x86_64). The `__QNX__` code
-  paths type-check against stub headers that mirror the SDP 8.0 prototypes
-  (`make qnx-check`). **They have not yet been compiled with `qcc` or run on a
-  QNX target.** That's the next step, and it needs the SDP.
+- Built with the QNX SDP 8.0 `qcc` for x86_64 and aarch64le with no warnings. All four
+  tests run on QNX 8.0 x86_64 under QEMU. Also built and tested with the POSIX fallbacks
+  on macOS (arm64) and Ubuntu 24.04 (x86_64).
+- Not yet run on physical QNX hardware (e.g. Raspberry Pi 5). Emulated timings are
+  indicative only.
 - `pulse` measures delivery at the sender's priority. On a single CPU, the
   receiver runs once the sender blocks, so the number includes that hand-off.
 - `-c` CPU pinning is implemented for QNX only.
