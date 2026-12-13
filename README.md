@@ -1,9 +1,13 @@
 # rtprobe
 
-**A latency and determinism profiler for QNX 8.0, with a host-side report and CI gate.**
+**Prove your real-time guarantees, in CI.** A latency and determinism profiler for
+QNX 8.0 that turns "it's real-time" into numbers you can gate a pull request on.
 
-QNX promises not just *that* your code runs but *when*. `rtprobe` measures that
-promise on your own target and turns it into numbers you can put in a pull request:
+QNX's promise is about *when* your code runs, not just *that* it runs. Most teams
+check timing by eye, once, on a bench. If a change adds 30 µs to a control loop's
+worst case, nobody notices until it shows up in the field. rtprobe measures QNX's
+timing guarantees on your own target and your own configuration, and fails the
+build when they regress.
 
 Real output from QNX 8.0 (x86_64 under QEMU, with 4 CPU-hog threads running):
 
@@ -16,17 +20,18 @@ rtprobe 0.1.0 on QNX 8.0.0 (x86pc), 4 CPUs, clock ClockCycles, prio FIFO, load 4
 ```
 
 ```
-$ python3 tools/rtprobe_report.py results/*.json -o report.html --budget msg:p999=20
-FAIL qnx-loaded: msg:p999 = 49.00 us > 20 us        # exit status 1 -> CI fails
+$ python3 tools/rtprobe_report.py docs/results/qnx800-x86_64-qemu-load.json --budget msg:p999=20
+FAIL QNX 8.0 x86_64 (QEMU TCG, 4 hogs): msg:p999 = 49.00 us > 20 us   # exit 1 -> CI fails
 ```
 
 Hackathon category: **4. Developer Tooling & Host Tools** (target-side probe + host-side tool).
+The full submission write-up is in [SUBMISSION.md](SUBMISSION.md).
 
 ## What it measures
 
 | test    | what                                                                 | QNX API used |
 |---------|----------------------------------------------------------------------|--------------|
-| `timer` | Wakeup latency of a periodic absolute timer (cyclictest-style)       | `clock_nanosleep(TIMER_ABSTIME)` |
+| `timer` | Wakeup latency of a periodic absolute timer (cyclictest-style)       | `clock_nanosleep(TIMER_ABSTIME)`, `ClockPeriod` |
 | `msg`   | Round trip of native message passing, client → server → reply         | `ChannelCreate`, `ConnectAttach`, `MsgSend`, `MsgReceive`, `MsgReply` |
 | `pulse` | One-way delivery of a pulse to a receive-blocked thread               | `MsgSendPulse`, `MsgReceivePulse` |
 | `pipe`  | POSIX pipe ping-pong, as a baseline to compare `msg` against          | `pipe`, `read`, `write` |
@@ -55,33 +60,6 @@ board, with your config.
 - **Environment recorded.** Every result stores the OS release, CPU count, clock
   source, kernel tick (`ClockPeriod`), scheduling policy actually applied, pinning
   and load. You can always tell two runs apart.
-
-## Quick start (no QNX needed)
-
-The probe also builds on Linux and macOS (QNX-only tests are skipped there), so
-you can try the workflow and run the tests before setting up a target:
-
-```bash
-make            # build/host/rtprobe
-make test       # C unit tests + end-to-end tests of the probe and the report
-make qnx-check  # type-check the __QNX__ code paths against stub SDP headers
-./build/host/rtprobe -n 20000 -L "my laptop" -o laptop.json
-python3 tools/rtprobe_report.py laptop.json -o report.html
-```
-
-### Baseline: general-purpose OSes (the "before" picture)
-
-[docs/sample/report.html](docs/sample/report.html) compares Linux (x86_64, 8 vCPU cloud
-container) and macOS (arm64) with a 1 ms periodic timer and a 100 µs p99.9 budget:
-
-| run | timer p50 | timer p99.9 | timer max | 100 µs budget |
-|---|---:|---:|---:|---|
-| Linux, idle | 60 µs | 98 µs | 2.6 ms | pass (p99.9) |
-| Linux, 8 CPU hog threads | 59 µs | **6.2 ms** | **20.4 ms** | **fail** |
-| macOS, idle | 214 µs | 663 µs | 1.9 ms | **fail** |
-
-The median barely moves under load, but the tail grows 60×. That tail is what
-a hard real-time OS has to remove, and it's what rtprobe measures on QNX.
 
 ## Results on QNX 8.0
 
@@ -114,6 +92,21 @@ absolute numbers are slower and noisier than real hardware. The relative
 behaviour (IPC staying bounded under load, msg vs pipe) is the meaningful part.
 Running the same binary on a Raspberry Pi 5 is the next step; see below.
 
+### For contrast: general-purpose OSes
+
+[docs/sample/report.html](docs/sample/report.html) compares Linux (x86_64, 8 vCPU cloud
+container) and macOS (arm64) with a 1 ms periodic timer and a 100 µs p99.9 budget:
+
+| run | timer p50 | timer p99.9 | timer max | 100 µs budget |
+|---|---:|---:|---:|---|
+| Linux, idle | 60 µs | 98 µs | 2.6 ms | pass (p99.9) |
+| Linux, 8 CPU hog threads | 59 µs | **6.2 ms** | **20.4 ms** | **fail** |
+| macOS, idle | 214 µs | 663 µs | 1.9 ms | **fail** |
+
+The median barely moves under load, but the tail grows 60×. That tail is what
+a hard real-time OS has to remove. Compare it with the QNX `msg` and `pulse` tails
+above, which didn't grow under load.
+
 ### Reproduce in QEMU (no KVM or bridged networking needed)
 
 ```bash
@@ -125,6 +118,19 @@ scripts/qnx-qemu-autorun.sh      # builds the image, boots it, runs rtprobe, sav
 The script bakes `rtprobe` into the image with `mkqnximage` snippets, runs it from
 `post_start`, and reads the JSON back from the serial console. So it works even in
 containers with no `/dev/kvm` and no `/dev/net/tun`.
+
+## Quick start (no QNX needed)
+
+The probe also builds on Linux and macOS (QNX-only tests are skipped there), so
+you can try the workflow and run the tests before setting up a target:
+
+```bash
+make            # build/host/rtprobe
+make test       # C unit tests + end-to-end tests of the probe and the report
+make qnx-check  # type-check the __QNX__ code paths against stub SDP headers
+./build/host/rtprobe -n 20000 -L "my laptop" -o laptop.json
+python3 tools/rtprobe_report.py laptop.json -o report.html
+```
 
 ## Building for QNX 8.0
 
@@ -244,6 +250,14 @@ tests/                C + Python tests; qnx_stub/ headers for `make qnx-check`
 - `pulse` measures delivery at the sender's priority. On a single CPU, the
   receiver runs once the sender blocks, so the number includes that hand-off.
 - `-c` CPU pinning is implemented for QNX only.
+
+## What's next
+
+- Run on a Raspberry Pi 5 running QNX: the aarch64 build is ready
+  (`make qnx`, then `scripts/run-on-target.sh`).
+- Add an interrupt-latency test using `InterruptAttachEvent`, and a
+  `-k`/tick-size sweep.
+- Package rtprobe as a GitHub Action against a self-hosted QNX runner.
 
 ## License
 
