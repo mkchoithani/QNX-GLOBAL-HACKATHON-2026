@@ -67,9 +67,19 @@ make qnx-check  # type-check the __QNX__ code paths against stub SDP headers
 python3 tools/rtprobe_report.py laptop.json -o report.html
 ```
 
-A sample report from a macOS host is in [docs/sample/report.html](docs/sample/report.html).
-It's a useful "before" picture: a general-purpose OS has a median timer
-wakeup latency of hundreds of microseconds and a long tail.
+### Baseline: general-purpose OSes (the "before" picture)
+
+[docs/sample/report.html](docs/sample/report.html) compares Linux (x86_64, 8 vCPU cloud
+container) and macOS (arm64) with a 1 ms periodic timer and a 100 µs p99.9 budget:
+
+| run | timer p50 | timer p99.9 | timer max | 100 µs budget |
+|---|---:|---:|---:|---|
+| Linux, idle | 60 µs | 98 µs | 2.6 ms | pass (p99.9) |
+| Linux, 8 CPU hog threads | 59 µs | **6.2 ms** | **20.4 ms** | **fail** |
+| macOS, idle | 214 µs | 663 µs | 1.9 ms | **fail** |
+
+The median barely moves under load, but the tail grows 60×. That tail is what
+a hard real-time OS has to remove, and it's what rtprobe measures on QNX.
 
 ## Building for QNX 8.0
 
@@ -179,7 +189,7 @@ tests/                C + Python tests; qnx_stub/ headers for `make qnx-check`
 
 ## Status and limitations
 
-- Built and tested on macOS (arm64) with the POSIX fallbacks. The `__QNX__` code
+- Built and tested with the POSIX fallbacks on macOS (arm64) and Ubuntu 24.04 (x86_64). The `__QNX__` code
   paths type-check against stub headers that mirror the SDP 8.0 prototypes
   (`make qnx-check`). **They have not yet been compiled with `qcc` or run on a
   QNX target.** That's the next step, and it needs the SDP.
