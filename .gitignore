@@ -1,0 +1,5 @@
+build/
+results/
+*.html
+!docs/sample/report.html
+__pycache__/

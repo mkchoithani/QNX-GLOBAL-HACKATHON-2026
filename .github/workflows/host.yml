@@ -1,0 +1,20 @@
+# Host CI: builds and tests everything that does not need the QNX SDP.
+# The QNX cross build needs a licensed SDP install, so it is not run here;
+# see README "Building for QNX".
+name: host
+on: [push, pull_request]
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: make
+      - run: make qnx-check
+      - run: make test
+      - name: Probe this runner and publish a report
+        run: |
+          ./build/host/rtprobe -n 20000 -L "${{ matrix.os }}" -o run.json
+          python3 tools/rtprobe_report.py run.json --markdown >> "$GITHUB_STEP_SUMMARY"
