@@ -1,5 +1,7 @@
 build/
-results/
+/results/
+/qnxvm/
 *.html
 !docs/sample/report.html
+!docs/results/report.html
 __pycache__/
