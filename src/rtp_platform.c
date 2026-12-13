@@ -1,5 +1,6 @@
 #if defined(__QNX__)
-#define _QNX_SOURCE /* expose Neutrino extensions alongside POSIX */
+#define _POSIX_C_SOURCE 200809L
+#define _QNX_SOURCE /* keep Neutrino extensions visible alongside POSIX */
 #elif defined(__APPLE__)
 #define _DARWIN_C_SOURCE
 #else
