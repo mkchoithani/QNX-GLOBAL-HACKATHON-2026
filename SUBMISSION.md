@@ -12,7 +12,7 @@ numbers you can gate a pull request on.
 
 QNX's promise is about *when* your code runs, not just *that* it runs. Yet most
 teams check timing by eye, once, on a bench. If a change adds 30 µs to a control
-loop's worst case, nobody notices until it shows up in the field. We wanted a tool
+loop's worst case, nobody notices until it shows up in the field. I wanted a tool
 that measures QNX's timing guarantees on your own target and your own
 configuration, and fails the build when they regress.
 
@@ -74,7 +74,7 @@ samples per test, `SCHED_FIFO` 50, memory locked.
 These QNX runs are under QEMU software emulation, so absolute numbers are
 indicative. The relative behaviour is the finding.
 
-## How we built it
+## How I built it
 
 - **C11, one portable codebase.** `#ifdef __QNX__` selects the Neutrino kernel
   APIs, with POSIX fallbacks, so the tool and its tests also build on Linux and
@@ -97,13 +97,13 @@ indicative. The relative behaviour is the finding.
   load threads allocate before memory is locked, locking is opt-in, and a
   regression test covers it.
 - **No KVM and no `/dev/net/tun` in the cloud container.** `mkqnximage --run`
-  needs bridged networking, and `sshd` crashed under emulation. So we baked
+  needs bridged networking, and `sshd` crashed under emulation. So I baked
   rtprobe into the image and read results from the serial console, which turned
   out to be a cleaner, CI-friendly pattern.
 - **Honest statistics.** Quantiles that land in the overflow bucket are judged by
   the worst sample, never interpolated, so the CI gate can't pass on a guess.
 
-## What we learned
+## What I learned
 
 - Priority inheritance in QNX message passing is visible in the data: server
   work runs at the client's priority, so background load barely touches the IPC
